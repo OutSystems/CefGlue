@@ -1,5 +1,6 @@
 ﻿using Avalonia.Controls;
 using NUnit.Framework;
+using System;
 using System.Threading.Tasks;
 using Xilium.CefGlue.Common.Events;
 
@@ -44,14 +45,26 @@ namespace CefGlue.Tests.Events
         [Test]
         public async Task LoadErrorIsFired()
         {
-            var taskCompletionSource = new TaskCompletionSource<bool>();
+            const string invalidUrl = "http://invalid.invalid/";
+            var loadError = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             void OnBrowserLoadError(object sender, LoadErrorEventArgs e)
             {
-                taskCompletionSource.SetResult(true);
+                if (e.FailedUrl == invalidUrl)
+                {
+                    loadError.TrySetResult(true);
+                }
             }
+
             Browser.LoadError += OnBrowserLoadError;
-            Browser.Address = "http://0.0.0.0"; // navigate to an invalid url
-            await taskCompletionSource.Task;
+            try
+            {
+                Browser.Address = invalidUrl;
+                await loadError.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            finally
+            {
+                Browser.LoadError -= OnBrowserLoadError;
+            }
         }
 
         [Test]
