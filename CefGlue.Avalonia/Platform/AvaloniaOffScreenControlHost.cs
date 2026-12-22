@@ -165,7 +165,11 @@ namespace Xilium.CefGlue.Avalonia.Platform
 
         private void OnPointerExited(object sender, PointerEventArgs e)
         {
-            MouseLeave?.Invoke(e.AsCefMouseEvent(MousePositionReferential));
+            // Taking pointer capture can raise PointerExited while the pointer is still inside the browser.
+            if (e.Pointer.Captured != _control)
+            {
+                MouseLeave?.Invoke(e.AsCefMouseEvent(MousePositionReferential));
+            }
         }
 
         private void OnPointerMoved(object sender, PointerEventArgs e)
@@ -173,7 +177,7 @@ namespace Xilium.CefGlue.Avalonia.Platform
             MouseMoved?.Invoke(e.AsCefMouseEvent(MousePositionReferential));
         }
 
-        private void OnLostFocus(object sender, RoutedEventArgs e)
+        private void OnLostFocus(object sender, FocusChangedEventArgs e)
         {
             LostFocus?.Invoke();
         }
@@ -184,19 +188,21 @@ namespace Xilium.CefGlue.Avalonia.Platform
             _previousCursor = null;
             _currentDragCursor = null;
             _windowStateChangedObservable?.Dispose();
-            VisibilityChanged(false);
+            VisibilityChanged?.Invoke(false);
         }
 
         private void OnAttachedToVisualTree(object sender, VisualTreeAttachmentEventArgs e)
         {
             VisibilityChanged?.Invoke(true);
-            if (e.Root is Window newWindow)
+            if (e.RootVisual is Window newWindow)
             {
                 _windowStateChangedObservable = newWindow.GetPropertyChangedObservable(Window.WindowStateProperty).Subscribe(OnHostWindowStateChanged);
             }
-            if (e.Root.RenderScaling != RenderSurface.DeviceScaleFactor)
+
+            var topLevel = TopLevel.GetTopLevel(_control);
+            if (topLevel != null && topLevel.RenderScaling != RenderSurface.DeviceScaleFactor)
             {
-                RenderSurface.DeviceScaleFactor = (float)e.Root.RenderScaling;
+                RenderSurface.DeviceScaleFactor = (float)topLevel.RenderScaling;
                 ScreenInfoChanged?.Invoke(RenderSurface.DeviceScaleFactor);
             }
         }
@@ -265,19 +271,33 @@ namespace Xilium.CefGlue.Avalonia.Platform
 
         public async Task<CefDragOperationsMask> StartDrag(CefDragData dragData, CefDragOperationsMask allowedOps, int x, int y)
         {
-            var lastPointerEvent = this._lastPointerEvent; // story a copy, since this might be other thread
-            if (lastPointerEvent != null)
+            var lastPointerEvent = _lastPointerEvent;
+            if (lastPointerEvent == null)
             {
-                var dataObject = new DataObject();
-                dataObject.Set(DataFormats.Text, dragData.FragmentText);
+                return CefDragOperationsMask.None;
+            }
 
-                var result = await Dispatcher.UIThread.InvokeAsync(() => DragDrop.DoDragDrop(lastPointerEvent, dataObject, allowedOps.AsDragDropEffects()));
-                this._lastPointerEvent = null;
-                _previousCursor = null;
-                _currentDragCursor = null;
+            try
+            {
+                var text = dragData.FragmentText;
+                if (string.IsNullOrEmpty(text))
+                {
+                    text = dragData.LinkUrl;
+                }
+
+                // Native drag sessions need an item even when an image has no text or URL.
+                var data = new DataTransfer();
+                data.Add(DataTransferItem.CreateText(text ?? string.Empty));
+                var result = await Dispatcher.UIThread.InvokeAsync(() =>
+                    DragDrop.DoDragDropAsync(lastPointerEvent, data, allowedOps.AsDragDropEffects()));
                 return result.AsCefDragOperationsMask();
             }
-            return CefDragOperationsMask.None;
+            finally
+            {
+                _lastPointerEvent = null;
+                _previousCursor = null;
+                _currentDragCursor = null;
+            }
         }
 
         public void UpdateDragCursor(CefDragOperationsMask allowedOps)
