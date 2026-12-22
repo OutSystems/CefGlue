@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Collections;
@@ -199,7 +199,6 @@ namespace Xilium.CefGlue.Avalonia.Platform
                 _windowStateChangedObservable = newWindow.GetPropertyChangedObservable(Window.WindowStateProperty).Subscribe(OnHostWindowStateChanged);
             }
 
-            // In Avalonia 12, safely read the current window's scaling factor through TopLevel
             var topLevel = TopLevel.GetTopLevel(_control);
             if (topLevel != null && topLevel.RenderScaling != RenderSurface.DeviceScaleFactor)
             {
@@ -272,28 +271,33 @@ namespace Xilium.CefGlue.Avalonia.Platform
 
         public async Task<CefDragOperationsMask> StartDrag(CefDragData dragData, CefDragOperationsMask allowedOps, int x, int y)
         {
-            var lastPointerEvent = this._lastPointerEvent; // story a copy, since this might be other thread
-            if (lastPointerEvent != null)
+            var lastPointerEvent = _lastPointerEvent;
+            if (lastPointerEvent == null)
             {
-                // Replace the deprecated DataObject with the officially recommended DataTransfer
-                var dataObject = new DataTransfer();
-                if (!string.IsNullOrEmpty(dragData.FragmentText))
+                return CefDragOperationsMask.None;
+            }
+
+            try
+            {
+                var text = dragData.FragmentText;
+                if (string.IsNullOrEmpty(text))
                 {
-                    var item = new DataTransferItem();
-                    item.SetText(dragData.FragmentText); 
-                    dataObject.Add(item);
+                    text = dragData.LinkUrl;
                 }
 
-                // Use asynchronous DoDragDropAsync to trigger the OS's native drag-and-drop action
+                // Native drag sessions need an item even when an image has no text or URL.
+                var data = new DataTransfer();
+                data.Add(DataTransferItem.CreateText(text ?? string.Empty));
                 var result = await Dispatcher.UIThread.InvokeAsync(() =>
-                    DragDrop.DoDragDropAsync(lastPointerEvent, dataObject, allowedOps.AsDragDropEffects()));
-
-                this._lastPointerEvent = null;
-                _previousCursor = null;
-                _currentDragCursor = null;
+                    DragDrop.DoDragDropAsync(lastPointerEvent, data, allowedOps.AsDragDropEffects()));
                 return result.AsCefDragOperationsMask();
             }
-            return CefDragOperationsMask.None;
+            finally
+            {
+                _lastPointerEvent = null;
+                _previousCursor = null;
+                _currentDragCursor = null;
+            }
         }
 
         public void UpdateDragCursor(CefDragOperationsMask allowedOps)

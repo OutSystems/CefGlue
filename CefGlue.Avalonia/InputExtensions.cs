@@ -1,4 +1,3 @@
-﻿using System.IO;
 using Avalonia;
 using Avalonia.Input;
 using Avalonia.VisualTree;
@@ -200,7 +199,6 @@ namespace Xilium.CefGlue.Avalonia
         {
             var dragData = CefDragData.Create();
 
-            // Avalonia 12 uses DataTransfer.TryGetFiles for asynchronous strongly-typed file extraction
             var files = e.DataTransfer.TryGetFiles();
             if (files != null)
             {
@@ -212,9 +210,8 @@ namespace Xilium.CefGlue.Avalonia
                 }
             }
 
-            // Avalonia 12 Using DataTransfer.TryGetText for Strongly-Typed Text Extraction
             var text = e.DataTransfer.TryGetText();
-            if (!string.IsNullOrWhiteSpace(text))
+            if (text != null)
             {
                 dragData.SetFragmentText(text);
             }

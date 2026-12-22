@@ -2,7 +2,6 @@ using System;
 using System.Globalization;
 using System.Reactive.Linq;
 using System.Threading;
-using ReactiveUI.Avalonia;
 using Avalonia.Threading;
 using Xilium.CefGlue.Common.Handlers;
 
@@ -31,7 +30,7 @@ namespace Xilium.CefGlue.Avalonia
 
         private IDisposable _pump;
         private object _schedule = new object();
-        private int _immediatePumpQueued;
+        private int _pumpQueued;
 
         private static int ResolvePumpIntervalMs()
         {
@@ -54,22 +53,21 @@ namespace Xilium.CefGlue.Avalonia
             {
                 if (_pump == null)
                 {
-                    _pump = Observable.Interval(TimeSpan.FromMilliseconds(PumpIntervalMs)).ObserveOn(AvaloniaScheduler.Instance).Subscribe((i) =>
-                    {
-                        CefRuntime.DoMessageLoopWork();
-                    });
+                    _pump = Observable.Interval(TimeSpan.FromMilliseconds(PumpIntervalMs))
+                        .Subscribe(_ => QueuePump());
                 }
             }
 
-            if (delayMs > 0)
+            if (delayMs <= 0)
             {
-                return;
+                QueuePump();
             }
+        }
 
-            // CEF wants work as soon as possible, so don't make it wait for the next tick.
-            // Notified from any thread, and CEF notifies again while work remains, so one
-            // queued pump is enough: a job per notification would just pile them up.
-            if (Interlocked.Exchange(ref _immediatePumpQueued, 1) == 1)
+        private void QueuePump()
+        {
+            // Coalesce timer ticks and immediate CEF requests while the UI thread is busy.
+            if (Interlocked.Exchange(ref _pumpQueued, 1) == 1)
             {
                 return;
             }
@@ -81,7 +79,7 @@ namespace Xilium.CefGlue.Avalonia
                 () =>
                 {
                     // Cleared first, so work scheduled from inside the pump queues a new one.
-                    Volatile.Write(ref _immediatePumpQueued, 0);
+                    Volatile.Write(ref _pumpQueued, 0);
                     CefRuntime.DoMessageLoopWork();
                 },
                 DispatcherPriority.Default);
